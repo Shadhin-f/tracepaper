@@ -6,7 +6,13 @@
  * reviews like source code in a pull request and diffs cleanly on every OS.
  */
 
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { TracepaperConfig } from './config.js';
+import { scrubBody, scrubHeaders, stripHopByHop } from './scrub.js';
+import * as log from './log.js';
 
 export type BodyEncoding = 'json' | 'text' | 'base64' | 'none';
 
@@ -53,6 +59,88 @@ export const SCRUBBED = '<scrubbed>';
 
 export const SHEET_VERSION = 1 as const;
 
+/** Windows reserved device names — never allowed to stand alone as a filename stem. */
+const RESERVED_NAMES = new Set([
+  'con',
+  'prn',
+  'aux',
+  'nul',
+  'com1',
+  'com2',
+  'com3',
+  'com4',
+  'com5',
+  'com6',
+  'com7',
+  'com8',
+  'com9',
+  'lpt1',
+  'lpt2',
+  'lpt3',
+  'lpt4',
+  'lpt5',
+  'lpt6',
+  'lpt7',
+  'lpt8',
+  'lpt9',
+]);
+
+/** Recursively sort object keys of an arbitrary JSON value. Array order is preserved. */
+export function sortKeysDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => sortKeysDeep(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = sortKeysDeep((value as Record<string, unknown>)[key]);
+    }
+    return sorted as T;
+  }
+  return value;
+}
+
+function lowercaseHeaderKeys(headers: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    out[name.toLowerCase()] = value;
+  }
+  return out;
+}
+
+function canonicalizeQuery(
+  query: Record<string, string | string[]>,
+): Record<string, string | string[]> {
+  const out: Record<string, string | string[]> = {};
+  for (const key of Object.keys(query).sort()) {
+    const value = query[key];
+    out[key] = Array.isArray(value) ? [...value].sort() : (value as string);
+  }
+  return out;
+}
+
+/** `key=value&key=value`, sorted by key then value — used for id derivation only. */
+function canonicalQueryString(query: Record<string, string | string[]>): string {
+  const parts: string[] = [];
+  for (const key of Object.keys(query).sort()) {
+    const value = query[key];
+    const values = Array.isArray(value) ? [...value].sort() : [value as string];
+    for (const v of values) parts.push(`${key}=${v}`);
+  }
+  return parts.join('&');
+}
+
+function sha256Hex(input: string): string {
+  return createHash('sha256').update(input, 'utf8').digest('hex');
+}
+
+/** Stable string form of a sheet body, used only for hashing. */
+function stableBodyString(body: SheetBody): string {
+  if (body === undefined || body === null) return 'null';
+  if (typeof body === 'string') return body;
+  return JSON.stringify(sortKeysDeep(body));
+}
+
 /**
  * Serialize a sheet to its one true on-disk form: recursively sorted object
  * keys, lowercased header names, query params sorted by key then value,
@@ -60,69 +148,182 @@ export const SHEET_VERSION = 1 as const;
  *
  * Identical input must produce byte-identical output on Windows and POSIX.
  */
-export function canonicalize(_sheet: TracingSheet): string {
-  throw notImplemented('canonicalize');
-}
-
-/** Recursively sort object keys of an arbitrary JSON value. */
-export function sortKeysDeep<T>(_value: T): T {
-  throw notImplemented('sortKeysDeep');
+export function canonicalize(sheet: TracingSheet): string {
+  const prepared = {
+    version: sheet.version,
+    id: sheet.id,
+    request: {
+      method: sheet.request.method,
+      path: sheet.request.path,
+      query: canonicalizeQuery(sheet.request.query),
+      headers: lowercaseHeaderKeys(sheet.request.headers),
+      body: sheet.request.body,
+      bodyEncoding: sheet.request.bodyEncoding,
+    },
+    response: {
+      status: sheet.response.status,
+      headers: lowercaseHeaderKeys(sheet.response.headers),
+      body: sheet.response.body,
+      bodyEncoding: sheet.response.bodyEncoding,
+    },
+    meta: { ...sheet.meta },
+  };
+  const sorted = sortKeysDeep(prepared);
+  const json = JSON.stringify(sorted, null, 2).replace(/\r\n/g, '\n');
+  return `${json}\n`;
 }
 
 /** First 8 hex chars of sha256 over `method + path + canonical query + sha256(body)`. */
 export function sheetId(
-  _request: Pick<SheetRequest, 'method' | 'path' | 'query' | 'body'>,
+  request: Pick<SheetRequest, 'method' | 'path' | 'query' | 'body'>,
 ): string {
-  throw notImplemented('sheetId');
+  const method = request.method.toUpperCase();
+  const queryStr = canonicalQueryString(request.query ?? {});
+  const bodyHash = sha256Hex(stableBodyString(request.body));
+  const full = sha256Hex(`${method}${request.path}${queryStr}${bodyHash}`);
+  return full.slice(0, 8);
 }
 
 /** `<method-lowercase>__<slug>__<id>.json`, Windows-safe, slug capped at 60 chars. */
-export function sheetFilename(_sheet: Pick<TracingSheet, 'id' | 'request'>): string {
-  throw notImplemented('sheetFilename');
+export function sheetFilename(sheet: Pick<TracingSheet, 'id' | 'request'>): string {
+  const method = sheet.request.method.toLowerCase();
+  let slug = sheet.request.path
+    .replace(/\//g, '_')
+    .replace(/[:*?"<>|]/g, '')
+    .toLowerCase();
+  slug = slug.replace(/^_+/, '');
+  if (slug.length === 0) slug = 'root';
+  slug = slug.slice(0, 60);
+  if (RESERVED_NAMES.has(slug)) slug = `_${slug}`;
+  return `${method}__${slug}__${sheet.id}.json`;
 }
 
 /** Classify a raw body by content-type into the sheet body + bodyEncoding pair. */
 export function classifyBody(
-  _raw: Buffer | null,
-  _contentType: string | undefined,
+  raw: Buffer | null,
+  contentType: string | undefined,
 ): { body: SheetBody; bodyEncoding: BodyEncoding } {
-  throw notImplemented('classifyBody');
+  if (raw === null || raw.length === 0) {
+    return { body: null, bodyEncoding: 'none' };
+  }
+  const type = (contentType ?? '').toLowerCase();
+  const isJson = type.includes('json');
+  if (isJson) {
+    try {
+      return { body: JSON.parse(raw.toString('utf8')), bodyEncoding: 'json' };
+    } catch {
+      // Fall through to base64 — content-type lied about the body.
+    }
+  }
+  if (type.startsWith('text/')) {
+    return { body: raw.toString('utf8'), bodyEncoding: 'text' };
+  }
+  return { body: raw.toString('base64'), bodyEncoding: 'base64' };
 }
 
 /** Turn a sheet body back into the bytes to send on the wire. */
-export function encodeBody(_body: SheetBody, _bodyEncoding: BodyEncoding): Buffer | null {
-  throw notImplemented('encodeBody');
+export function encodeBody(body: SheetBody, bodyEncoding: BodyEncoding): Buffer | null {
+  switch (bodyEncoding) {
+    case 'none':
+      return null;
+    case 'json':
+      return Buffer.from(JSON.stringify(body), 'utf8');
+    case 'text':
+      return Buffer.from(String(body), 'utf8');
+    case 'base64':
+      return Buffer.from(String(body), 'base64');
+    default:
+      return null;
+  }
 }
 
 /**
  * Read every sheet in `dir`, sorted by id. A single malformed file is skipped
  * with a warning to stderr rather than failing the whole run.
  */
-export function readAllSheets(_dir: string): TracingSheet[] {
-  throw notImplemented('readAllSheets');
+export function readAllSheets(dir: string): TracingSheet[] {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir).filter((f) => f.endsWith('.json'));
+  } catch {
+    return [];
+  }
+
+  const sheets: TracingSheet[] = [];
+  for (const entry of entries) {
+    const filePath = path.join(dir, entry);
+    try {
+      const raw = readFileSync(filePath, 'utf8');
+      const sheet = JSON.parse(raw) as TracingSheet;
+      sheets.push(sheet);
+    } catch (err) {
+      log.warn(`skipping malformed sheet ${filePath}: ${(err as Error).message}`);
+    }
+  }
+  return sheets.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /** Read one sheet by id, or undefined when no sheet file carries that id. */
-export function readSheet(_dir: string, _id: string): TracingSheet | undefined {
-  throw notImplemented('readSheet');
+export function readSheet(dir: string, id: string): TracingSheet | undefined {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir).filter((f) => f.endsWith('.json'));
+  } catch {
+    return undefined;
+  }
+
+  const match = entries.find((f) => f.endsWith(`__${id}.json`));
+  if (!match) return undefined;
+
+  try {
+    const raw = readFileSync(path.join(dir, match), 'utf8');
+    return JSON.parse(raw) as TracingSheet;
+  } catch (err) {
+    log.warn(`failed to read sheet ${id}: ${(err as Error).message}`);
+    return undefined;
+  }
 }
 
 /** Write a sheet canonically, creating `dir` as needed. Returns the file path. */
-export function writeSheet(_dir: string, _sheet: TracingSheet): string {
-  throw notImplemented('writeSheet');
+export function writeSheet(dir: string, sheet: TracingSheet): string {
+  mkdirSync(dir, { recursive: true });
+  const filename = sheetFilename(sheet);
+  const filePath = path.join(dir, filename);
+  writeFileSync(filePath, canonicalize(sheet), { encoding: 'utf8' });
+  return filePath;
 }
 
 /** Build a sheet from a captured pair, scrubbing before anything reaches disk. */
-export function buildSheet(_input: {
+export function buildSheet(input: {
   request: SheetRequest;
   response: SheetResponse;
   targetOrigin: string;
   recordedAt?: string;
   config: TracepaperConfig;
 }): TracingSheet {
-  throw notImplemented('buildSheet');
-}
+  const { request, response, targetOrigin, recordedAt, config } = input;
 
-function notImplemented(name: string): Error {
-  return new Error(`sheet.${name}() is not implemented yet (see task T1)`);
+  const id = sheetId(request);
+
+  const requestHeaders = scrubHeaders(stripHopByHop(request.headers), config);
+  const responseHeaders = scrubHeaders(stripHopByHop(response.headers), config);
+
+  return {
+    version: SHEET_VERSION,
+    id,
+    request: {
+      ...request,
+      headers: requestHeaders,
+      body: scrubBody(request.body, config),
+    },
+    response: {
+      ...response,
+      headers: responseHeaders,
+      body: scrubBody(response.body, config),
+    },
+    meta: {
+      recordedAt: recordedAt ?? new Date().toISOString(),
+      targetOrigin,
+    },
+  };
 }

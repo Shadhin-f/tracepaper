@@ -34,29 +34,67 @@ export const SECRET_KEY_PATTERN = /password|passwd|secret|token|api[-_]?key|cred
 
 /** Lowercase header names and drop hop-by-hop headers entirely. */
 export function stripHopByHop(
-  _headers: Record<string, string | string[] | undefined>,
+  headers: Record<string, string | string[] | undefined>,
 ): Record<string, string> {
-  throw notImplemented('stripHopByHop');
+  const result: Record<string, string> = {};
+  for (const [rawName, rawValue] of Object.entries(headers)) {
+    const name = rawName.toLowerCase();
+    if (HOP_BY_HOP_HEADERS.includes(name)) continue;
+    if (rawValue === undefined) continue;
+    result[name] = Array.isArray(rawValue) ? rawValue.join(', ') : rawValue;
+  }
+  return result;
+}
+
+/** True when a header name is scrubbed under this config. */
+export function isScrubbedHeader(name: string, config: TracepaperConfig): boolean {
+  const lower = name.toLowerCase();
+  const extra = config.scrub?.headers ?? [];
+  return (
+    DEFAULT_SCRUB_HEADERS.includes(lower) || extra.some((h) => h.toLowerCase() === lower)
+  );
 }
 
 /** Replace denylisted header values with `<scrubbed>` (default list + config extras). */
 export function scrubHeaders(
-  _headers: Record<string, string>,
-  _config: TracepaperConfig,
+  headers: Record<string, string>,
+  config: TracepaperConfig,
 ): Record<string, string> {
-  throw notImplemented('scrubHeaders');
+  const result: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    result[name.toLowerCase()] = isScrubbedHeader(name, config) ? '<scrubbed>' : value;
+  }
+  return result;
 }
 
 /** Walk a JSON body and replace values under secret-looking keys with `<scrubbed>`. */
-export function scrubBody(_body: unknown, _config: TracepaperConfig): unknown {
-  throw notImplemented('scrubBody');
-}
+export function scrubBody(body: unknown, config: TracepaperConfig): unknown {
+  const extraKeys = (config.scrub?.bodyKeys ?? []).map((k) => k.toLowerCase());
 
-/** True when a header name is scrubbed under this config. */
-export function isScrubbedHeader(_name: string, _config: TracepaperConfig): boolean {
-  throw notImplemented('isScrubbedHeader');
-}
+  function matchesSecretKey(key: string): boolean {
+    return SECRET_KEY_PATTERN.test(key) || extraKeys.includes(key.toLowerCase());
+  }
 
-function notImplemented(name: string): Error {
-  return new Error(`scrub.${name}() is not implemented yet (see task T1)`);
+  function walk(value: unknown, key: string | undefined): unknown {
+    if (key !== undefined && matchesSecretKey(key) && value !== null && typeof value !== 'object') {
+      return '<scrubbed>';
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => walk(item, undefined));
+    }
+    if (value !== null && typeof value === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (matchesSecretKey(k) && v !== null && typeof v !== 'object') {
+          out[k] = '<scrubbed>';
+        } else {
+          out[k] = walk(v, k);
+        }
+      }
+      return out;
+    }
+    return value;
+  }
+
+  return walk(body, undefined);
 }
