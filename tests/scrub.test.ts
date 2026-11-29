@@ -4,7 +4,9 @@ import { defaultConfig } from '../src/config.js';
 import {
   isScrubbedHeader,
   scrubBody,
+  scrubFormBody,
   scrubHeaders,
+  scrubQuery,
   stripHopByHop,
 } from '../src/scrub.js';
 
@@ -82,5 +84,33 @@ describe('scrubBody', () => {
     expect(scrubBody('plain text', config)).toBe('plain text');
     expect(scrubBody(null, config)).toBe(null);
     expect(scrubBody([3, 1, 2], config)).toEqual([3, 1, 2]);
+  });
+});
+
+describe('scrubQuery', () => {
+  it('replaces secret-looking query param values, keeping other params intact', () => {
+    const config = defaultConfig();
+    const result = scrubQuery({ api_key: 'SECRET123', token: 'T0K', q: 'widgets' }, config);
+    expect(result).toEqual({ api_key: '<scrubbed>', token: '<scrubbed>', q: 'widgets' });
+  });
+
+  it('scrubs every value of a multi-value secret-looking param', () => {
+    const config = defaultConfig();
+    const result = scrubQuery({ token: ['a', 'b'] }, config);
+    expect(result).toEqual({ token: ['<scrubbed>', '<scrubbed>'] });
+  });
+
+  it('scrubs configured extra query keys', () => {
+    const config = { ...defaultConfig(), scrub: { headers: [], bodyKeys: ['sessionId'] } };
+    const result = scrubQuery({ sessionId: 'sess-1', q: 'widgets' }, config);
+    expect(result).toEqual({ sessionId: '<scrubbed>', q: 'widgets' });
+  });
+});
+
+describe('scrubFormBody', () => {
+  it('redacts secret-looking params in a urlencoded body', () => {
+    const config = defaultConfig();
+    const result = scrubFormBody('user=ada&password=hunter2', config);
+    expect(result).toBe('user=ada&password=%3Cscrubbed%3E');
   });
 });

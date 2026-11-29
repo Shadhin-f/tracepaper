@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import type { TracepaperConfig } from './config.js';
-import { scrubBody, scrubHeaders, stripHopByHop } from './scrub.js';
+import { scrubBody, scrubFormBody, scrubHeaders, scrubQuery, stripHopByHop } from './scrub.js';
 import * as log from './log.js';
 
 export type BodyEncoding = 'json' | 'text' | 'base64' | 'none';
@@ -293,6 +293,21 @@ export function writeSheet(dir: string, sheet: TracingSheet): string {
   return filePath;
 }
 
+/**
+ * Scrub a request body, special-casing `application/x-www-form-urlencoded`
+ * bodies (stored base64 by `classifyBody`) by decoding, redacting
+ * secret-looking param values, and re-encoding back to base64.
+ */
+function scrubRequestBody(request: SheetRequest, config: TracepaperConfig): SheetBody {
+  const contentType = (request.headers['content-type'] ?? '').toLowerCase();
+  if (request.bodyEncoding === 'base64' && contentType.includes('application/x-www-form-urlencoded')) {
+    const raw = Buffer.from(String(request.body), 'base64').toString('utf8');
+    const scrubbed = scrubFormBody(raw, config);
+    return Buffer.from(scrubbed, 'utf8').toString('base64');
+  }
+  return scrubBody(request.body, config);
+}
+
 /** Build a sheet from a captured pair, scrubbing before anything reaches disk. */
 export function buildSheet(input: {
   request: SheetRequest;
@@ -313,8 +328,9 @@ export function buildSheet(input: {
     id,
     request: {
       ...request,
+      query: scrubQuery(request.query, config),
       headers: requestHeaders,
-      body: scrubBody(request.body, config),
+      body: scrubRequestBody(request, config),
     },
     response: {
       ...response,

@@ -102,6 +102,69 @@ describe('scrubbing happens before serialization', () => {
     expect(serialized).not.toContain('hunter2');
     expect(serialized).toContain('<scrubbed>');
   });
+
+  it('scrubs secret-looking query param values', () => {
+    const config = defaultConfig();
+    const sheet = buildSheet({
+      request: {
+        method: 'GET',
+        path: '/search',
+        query: { api_key: 'SECRET123', token: 'T0K', q: 'widgets' },
+        headers: {},
+        body: null,
+        bodyEncoding: 'none',
+      },
+      response: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { ok: true },
+        bodyEncoding: 'json',
+      },
+      targetOrigin: 'http://localhost:3000',
+      config,
+    });
+
+    expect(sheet.request.query).toEqual({
+      api_key: '<scrubbed>',
+      token: '<scrubbed>',
+      q: 'widgets',
+    });
+
+    const serialized = canonicalize(sheet);
+    expect(serialized).not.toContain('SECRET123');
+    expect(serialized).not.toContain('T0K');
+  });
+
+  it('scrubs secret-looking params in an urlencoded form body', () => {
+    const config = defaultConfig();
+    const raw = Buffer.from('user=ada&password=hunter2', 'utf8');
+    const sheet = buildSheet({
+      request: {
+        method: 'POST',
+        path: '/login',
+        query: {},
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: raw.toString('base64'),
+        bodyEncoding: 'base64',
+      },
+      response: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { ok: true },
+        bodyEncoding: 'json',
+      },
+      targetOrigin: 'http://localhost:3000',
+      config,
+    });
+
+    const decoded = Buffer.from(String(sheet.request.body), 'base64').toString('utf8');
+    expect(decoded).toContain('user=ada');
+    expect(decoded).toContain('password=%3Cscrubbed%3E');
+    expect(decoded).not.toContain('hunter2');
+
+    const serialized = canonicalize(sheet);
+    expect(serialized).not.toContain('hunter2');
+  });
 });
 
 describe('writeSheet / readSheet round trip', () => {

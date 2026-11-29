@@ -98,3 +98,43 @@ export function scrubBody(body: unknown, config: TracepaperConfig): unknown {
 
   return walk(body, undefined);
 }
+
+/** True when a param/body key looks like a secret under the default pattern + config extras. */
+function matchesSecretKey(key: string, config: TracepaperConfig): boolean {
+  const extraKeys = (config.scrub?.bodyKeys ?? []).map((k) => k.toLowerCase());
+  return SECRET_KEY_PATTERN.test(key) || extraKeys.includes(key.toLowerCase());
+}
+
+/**
+ * Replace secret-looking query param values with `<scrubbed>`.
+ *
+ * Replay rebuilds the query from `sheet.request.query`, so a scrubbed param is
+ * sent to the target as the literal string `<scrubbed>` — there is no
+ * `config.replay.query` re-injection, unlike headers. Keep anything that must
+ * survive replay out of the query string, or use `config.replay.headers`
+ * instead.
+ */
+export function scrubQuery(
+  query: Record<string, string | string[]>,
+  config: TracepaperConfig,
+): Record<string, string | string[]> {
+  const result: Record<string, string | string[]> = {};
+  for (const [key, value] of Object.entries(query)) {
+    if (matchesSecretKey(key, config)) {
+      result[key] = Array.isArray(value) ? value.map(() => '<scrubbed>') : '<scrubbed>';
+    } else {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+/** Redact secret-looking param values in an `application/x-www-form-urlencoded` body. */
+export function scrubFormBody(raw: string, config: TracepaperConfig): string {
+  const params = new URLSearchParams(raw);
+  const out = new URLSearchParams();
+  for (const [key, value] of params) {
+    out.append(key, matchesSecretKey(key, config) ? '<scrubbed>' : value);
+  }
+  return out.toString();
+}
