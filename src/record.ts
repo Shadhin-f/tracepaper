@@ -5,15 +5,20 @@
  * `accept-encoding`, so responses arrive uncompressed and sheets stay
  * diffable), writes the origin response straight back, then freezes the pair.
  *
- * MVP tradeoff: every request/response is fully buffered in memory before
- * being forwarded/recorded. SSE (`content-type: text/event-stream`) and
- * websocket upgrades are detected and passed through unrecorded rather than
- * buffered — large downloads are out of scope for the same reason.
+ * MVP tradeoff: ordinary request/response bodies are fully buffered in
+ * memory before being forwarded/recorded — large downloads are out of scope
+ * for that reason. SSE (`content-type: text/event-stream`) responses are
+ * detected as soon as the origin's headers arrive and streamed straight
+ * through to the client unbuffered (only the route hit is recorded, no
+ * sheet). Websocket (and other `Upgrade:`) requests are tunneled directly:
+ * a raw socket is opened to the origin, the original request is replayed on
+ * it, and the two sockets are piped together — also unrecorded.
  */
 
 import http, { type IncomingHttpHeaders, type Server } from 'node:http';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
+import net, { type AddressInfo, type Socket } from 'node:net';
+import tls from 'node:tls';
 import path from 'node:path';
 import { request as undiciRequest } from 'undici';
 
@@ -222,6 +227,38 @@ export function startRecorder(options: RecordOptions): Promise<RecorderHandle> {
     void persistRoutes();
   }
 
+  function handleUpgrade(req: http.IncomingMessage, clientSocket: Socket, head: Buffer): void {
+    const method = req.method ?? 'GET';
+    const rawPath = req.url ?? '/';
+    const pathname = rawPath.split('?')[0] ?? '/';
+    const isTls = targetUrl.protocol === 'https:';
+    const targetPort = targetUrl.port ? Number(targetUrl.port) : isTls ? 443 : 80;
+
+    const originSocket = isTls
+      ? tls.connect({ host: targetUrl.hostname, port: targetPort, servername: targetUrl.hostname })
+      : net.connect({ host: targetUrl.hostname, port: targetPort });
+
+    originSocket.once('error', (err) => {
+      log.warn(`record: upgrade tunnel to ${options.target} failed: ${err.message}`);
+      clientSocket.destroy();
+    });
+    clientSocket.once('error', () => originSocket.destroy());
+
+    originSocket.once('connect', () => {
+      const headerLines = [`${method} ${rawPath} HTTP/1.1`];
+      for (const [name, value] of Object.entries(stripForForward(req.headers))) {
+        headerLines.push(`${name}: ${value}`);
+      }
+      headerLines.push('', '');
+      originSocket.write(headerLines.join('\r\n'));
+      if (head.length > 0) originSocket.write(head);
+      originSocket.pipe(clientSocket);
+      clientSocket.pipe(originSocket);
+    });
+
+    recordRouteHit(method, pathname);
+  }
+
   const server = http.createServer((req, res) => {
     void handleRequest(req, res).catch((err) => {
       log.warn(`record: unhandled error: ${(err as Error).message}`);
@@ -232,13 +269,21 @@ export function startRecorder(options: RecordOptions): Promise<RecorderHandle> {
     });
   });
 
+  server.on('upgrade', (req, socket, head) => {
+    try {
+      handleUpgrade(req, socket as Socket, head);
+    } catch (err) {
+      log.warn(`record: upgrade failed: ${(err as Error).message}`);
+      socket.destroy();
+    }
+  });
+
   async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const method = req.method ?? 'GET';
     const rawPath = req.url ?? '/';
     const pathname = rawPath.split('?')[0] ?? '/';
     const requestUrl = new URL(rawPath, targetUrl);
     const requestBody = await readBody(req);
-    const isUpgrade = Boolean(req.headers.upgrade);
 
     let originResponse;
     try {
@@ -251,6 +296,25 @@ export function startRecorder(options: RecordOptions): Promise<RecorderHandle> {
       log.warn(`record: target unreachable at ${options.target}: ${(err as Error).message}`);
       res.writeHead(502, { 'content-type': 'text/plain' });
       res.end('Bad Gateway: target unreachable');
+      recordRouteHit(method, pathname);
+      return;
+    }
+
+    const contentType = firstHeaderValue(originResponse.headers['content-type']);
+    const isSSE = (contentType ?? '').toLowerCase().includes('text/event-stream');
+
+    if (isSSE) {
+      const streamHeaders: Record<string, string | string[]> = { ...originResponse.headers } as Record<
+        string,
+        string | string[]
+      >;
+      for (const name of [...HOP_BY_HOP_HEADERS, 'content-encoding', 'content-length']) {
+        delete streamHeaders[name];
+      }
+      res.writeHead(originResponse.statusCode, streamHeaders);
+      originResponse.body.on('data', (chunk: Buffer) => res.write(chunk));
+      originResponse.body.on('end', () => res.end());
+      originResponse.body.on('error', () => res.end());
       recordRouteHit(method, pathname);
       return;
     }
@@ -273,9 +337,7 @@ export function startRecorder(options: RecordOptions): Promise<RecorderHandle> {
     res.writeHead(originResponse.statusCode, responseHeaders);
     res.end(responseBody);
 
-    const contentType = firstHeaderValue(originResponse.headers['content-type']);
-    const isSSE = (contentType ?? '').toLowerCase().includes('text/event-stream');
-    const skip = isUpgrade || isSSE || shouldSkip(pathname, skipPatterns);
+    const skip = shouldSkip(pathname, skipPatterns);
 
     if (skip) {
       recordRouteHit(method, pathname);
