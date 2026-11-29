@@ -5,9 +5,17 @@
  * `check_all` / `check_sheet` tools. Neither shells out to the other.
  */
 
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { TracepaperConfig } from './config.js';
+import { compareSheet } from './diff.js';
 import type { DiffResult, Finding } from './diff.js';
-import type { SheetResponse } from './sheet.js';
+import { TracepaperError } from './errors.js';
+import { readAllSheets, readSheet } from './sheet.js';
+import type { SheetResponse, TracingSheet } from './sheet.js';
+import { replaySheet } from './replay.js';
+import { resolvePaths } from './paths.js';
 
 export interface SheetResult {
   id: string;
@@ -50,9 +58,104 @@ export interface CheckOptions {
   concurrency?: number;
   /** Skip writing `.tracepaper/last-run.json` (used by read-only callers). */
   skipWrite?: boolean;
+  /** Project root, defaults to cwd. */
+  root?: string;
 }
 
 export const DEFAULT_CONCURRENCY = 4;
+
+function selectSheets(config: TracepaperConfig, options: CheckOptions, root: string): TracingSheet[] {
+  const paths = resolvePaths(root, config.sheetsDir);
+
+  if (options.sheet) {
+    const sheet = readSheet(paths.sheets, options.sheet);
+    return sheet ? [sheet] : [];
+  }
+
+  let sheets = readAllSheets(paths.sheets);
+  if (options.grep) {
+    sheets = sheets.filter((s) => s.request.path.includes(options.grep!));
+  }
+  return sheets;
+}
+
+/** Replay + compare a single baseline sheet, converting a ReplayError into `error`. */
+export async function checkOne(sheet: TracingSheet, config: TracepaperConfig): Promise<SheetResult> {
+  try {
+    const observed = await replaySheet(sheet, config);
+    const diff = compareSheet(sheet, observed, config);
+    return toSheetResult({
+      id: sheet.id,
+      method: sheet.request.method,
+      path: sheet.request.path,
+      diff,
+      observed,
+    });
+  } catch (err) {
+    return {
+      id: sheet.id,
+      method: sheet.request.method,
+      path: sheet.request.path,
+      ok: false,
+      error: (err as Error).message,
+      findings: [],
+      truncated: false,
+    };
+  }
+}
+
+export function toSheetResult(input: {
+  id: string;
+  method: string;
+  path: string;
+  diff: DiffResult;
+  observed: SheetResponse;
+}): SheetResult {
+  return {
+    id: input.id,
+    method: input.method,
+    path: input.path,
+    ok: input.diff.ok,
+    findings: input.diff.findings,
+    truncated: input.diff.truncated,
+    observed: input.observed,
+  };
+}
+
+export function summarize(results: SheetResult[]): CheckSummary {
+  let passed = 0;
+  let drifted = 0;
+  let errored = 0;
+  for (const result of results) {
+    if (result.error) errored += 1;
+    else if (result.ok) passed += 1;
+    else drifted += 1;
+  }
+  return { passed, drifted, errored };
+}
+
+/** Hand-rolled worker pool: run `tasks` with at most `concurrency` in flight. */
+async function runPool<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let nextIndex = 0;
+
+  async function runWorker(): Promise<void> {
+    while (true) {
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index]!);
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => runWorker());
+  await Promise.all(workers);
+  return results;
+}
 
 /**
  * Replay and diff the selected sheets.
@@ -60,36 +163,48 @@ export const DEFAULT_CONCURRENCY = 4;
  * Throws TracepaperError (exit 2) when no sheets match or when every replay
  * fails at transport level — that is an operational problem, not drift.
  */
-export function runCheck(
-  _config: TracepaperConfig,
-  _options?: CheckOptions,
+export async function runCheck(
+  config: TracepaperConfig,
+  options: CheckOptions = {},
 ): Promise<CheckOutcome> {
-  throw notImplemented('runCheck');
+  const root = options.root ?? process.cwd();
+  const startedAt = new Date().toISOString();
+  const sheets = selectSheets(config, options, root);
+
+  if (sheets.length === 0) {
+    throw new TracepaperError('no sheets matched the given filters');
+  }
+
+  const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
+  const results = await runPool(sheets, concurrency, (sheet) => checkOne(sheet, config));
+
+  const summary = summarize(results);
+  const lastRun: LastRun = { version: 1, startedAt, target: config.target, results };
+
+  if (!options.skipWrite) {
+    const paths = resolvePaths(root, config.sheetsDir);
+    writeLastRun(paths.lastRun, lastRun);
+  }
+
+  const allErrored = summary.errored === results.length;
+  if (allErrored) {
+    const firstError = results.find((r) => r.error)?.error ?? 'unknown error';
+    throw new TracepaperError(`every replay failed: ${firstError}`);
+  }
+
+  return { ok: summary.drifted === 0 && summary.errored === 0, summary, lastRun };
 }
 
-/** Replay + compare a single sheet, converting a ReplayError into `error`. */
-export function checkOne(_id: string, _config: TracepaperConfig): Promise<SheetResult> {
-  throw notImplemented('checkOne');
+export function readLastRun(file: string): LastRun | undefined {
+  try {
+    const raw = readFileSync(file, 'utf8');
+    return JSON.parse(raw) as LastRun;
+  } catch {
+    return undefined;
+  }
 }
 
-export function summarize(_results: SheetResult[]): CheckSummary {
-  throw notImplemented('summarize');
-}
-
-export function toSheetResult(
-  _input: { id: string; method: string; path: string; diff: DiffResult; observed: SheetResponse },
-): SheetResult {
-  throw notImplemented('toSheetResult');
-}
-
-export function readLastRun(_file: string): LastRun | undefined {
-  throw notImplemented('readLastRun');
-}
-
-export function writeLastRun(_file: string, _lastRun: LastRun): void {
-  throw notImplemented('writeLastRun');
-}
-
-function notImplemented(name: string): Error {
-  return new Error(`check.${name}() is not implemented yet (see task T5)`);
+export function writeLastRun(file: string, lastRun: LastRun): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(lastRun, null, 2)}\n`, 'utf8');
 }

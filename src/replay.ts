@@ -6,7 +6,12 @@
  * error response is a perfectly normal result.
  */
 
+import { request as undiciRequest } from 'undici';
+
 import type { TracepaperConfig } from './config.js';
+import { ReplayError } from './errors.js';
+import { HOP_BY_HOP_HEADERS, isScrubbedHeader } from './scrub.js';
+import { classifyBody } from './sheet.js';
 import type { SheetResponse, TracingSheet } from './sheet.js';
 
 export interface ReplayOptions {
@@ -15,32 +20,129 @@ export interface ReplayOptions {
   timeoutMs?: number;
 }
 
+/** Build the query string for a sheet, sorted by key then value, same as sheet.ts. */
+function queryString(query: Record<string, string | string[]>): string {
+  const params: Array<[string, string]> = [];
+  for (const key of Object.keys(query).sort()) {
+    const value = query[key];
+    const values = Array.isArray(value) ? [...value].sort() : [value as string];
+    for (const v of values) params.push([key, v]);
+  }
+  if (params.length === 0) return '';
+  const search = new URLSearchParams();
+  for (const [key, value] of params) search.append(key, value);
+  return `?${search.toString()}`;
+}
+
+/** Absolute URL for a sheet against an origin, including canonical query. */
+export function replayUrl(sheet: TracingSheet, target: string): string {
+  const base = new URL(target);
+  const path = sheet.request.path.startsWith('/') ? sheet.request.path : `/${sheet.request.path}`;
+  return `${base.origin}${path}${queryString(sheet.request.query)}`;
+}
+
+/** Build the outgoing header set for a replay (scrubbed values dropped). */
+export function buildReplayHeaders(
+  sheet: TracingSheet,
+  config: TracepaperConfig,
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(sheet.request.headers)) {
+    const lower = name.toLowerCase();
+    if (HOP_BY_HOP_HEADERS.includes(lower)) continue;
+    if (lower === 'accept-encoding') continue;
+    if (lower === 'host') continue;
+    if (value === '<scrubbed>' || isScrubbedHeader(lower, config)) continue;
+    headers[lower] = value;
+  }
+  for (const [name, value] of Object.entries(config.replay.headers)) {
+    headers[name.toLowerCase()] = value;
+  }
+  return headers;
+}
+
+function classifyReplayError(err: unknown): ReplayError {
+  const cause = err as { name?: string; code?: string; message?: string };
+  const code = cause?.code;
+  const message = cause?.message ?? String(err);
+
+  if (cause?.name === 'AbortError' || code === 'UND_ERR_HEADERS_TIMEOUT' || code === 'UND_ERR_BODY_TIMEOUT') {
+    return new ReplayError(`replay timed out: ${message}`, 'timeout', err);
+  }
+  if (code === 'ECONNREFUSED') {
+    return new ReplayError(`connection refused: ${message}`, 'refused', err);
+  }
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+    return new ReplayError(`DNS lookup failed: ${message}`, 'dns', err);
+  }
+  if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'ETIMEDOUT') {
+    return new ReplayError(`network error: ${message}`, 'network', err);
+  }
+  return new ReplayError(`replay failed: ${message}`, 'unknown', err);
+}
+
 /**
  * Issue the recorded request against the target: recorded method, path, query
  * and body; recorded headers minus scrubbed placeholders and hop-by-hop;
  * `config.replay.headers` merged on top to restore credentials.
  */
-export function replaySheet(
-  _sheet: TracingSheet,
-  _config: TracepaperConfig,
-  _options?: ReplayOptions,
+export async function replaySheet(
+  sheet: TracingSheet,
+  config: TracepaperConfig,
+  options?: ReplayOptions,
 ): Promise<SheetResponse> {
-  throw notImplemented('replaySheet');
-}
+  const target = options?.target ?? config.target;
+  const timeoutMs = options?.timeoutMs ?? config.replay.timeoutMs;
+  const url = replayUrl(sheet, target);
+  const headers = buildReplayHeaders(sheet, config);
 
-/** Build the outgoing header set for a replay (scrubbed values dropped). */
-export function buildReplayHeaders(
-  _sheet: TracingSheet,
-  _config: TracepaperConfig,
-): Record<string, string> {
-  throw notImplemented('buildReplayHeaders');
-}
+  const requestBody =
+    sheet.request.bodyEncoding === 'none' || sheet.request.body === null
+      ? undefined
+      : sheet.request.bodyEncoding === 'json'
+        ? JSON.stringify(sheet.request.body)
+        : sheet.request.bodyEncoding === 'base64'
+          ? Buffer.from(String(sheet.request.body), 'base64')
+          : String(sheet.request.body);
 
-/** Absolute URL for a sheet against an origin, including canonical query. */
-export function replayUrl(_sheet: TracingSheet, _target: string): string {
-  throw notImplemented('replayUrl');
-}
+  let response;
+  try {
+    response = await undiciRequest(url, {
+      method: sheet.request.method as never,
+      headers,
+      body: requestBody,
+      headersTimeout: timeoutMs,
+      bodyTimeout: timeoutMs,
+    });
+  } catch (err) {
+    throw classifyReplayError(err);
+  }
 
-function notImplemented(name: string): Error {
-  return new Error(`replay.${name}() is not implemented yet (see task T5)`);
+  const chunks: Buffer[] = [];
+  try {
+    for await (const chunk of response.body) {
+      chunks.push(chunk as Buffer);
+    }
+  } catch (err) {
+    throw classifyReplayError(err);
+  }
+  const bodyBuffer = Buffer.concat(chunks);
+
+  const responseHeaders: Record<string, string> = {};
+  for (const [name, value] of Object.entries(response.headers)) {
+    if (value === undefined) continue;
+    const lower = name.toLowerCase();
+    if (HOP_BY_HOP_HEADERS.includes(lower)) continue;
+    responseHeaders[lower] = Array.isArray(value) ? value.join(', ') : value;
+  }
+
+  const contentType = responseHeaders['content-type'];
+  const { body, bodyEncoding } = classifyBody(bodyBuffer.length > 0 ? bodyBuffer : null, contentType);
+
+  return {
+    status: response.statusCode,
+    headers: responseHeaders,
+    body,
+    bodyEncoding,
+  };
 }

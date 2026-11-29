@@ -1,0 +1,161 @@
+/**
+ * `tracepaper check` replay + diff + exit codes. [T5]
+ */
+
+import { readFileSync } from 'node:fs';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { defaultConfig } from '../src/config.js';
+import { runCheck } from '../src/check.js';
+import { EXIT_OK, EXIT_DRIFT, EXIT_OPERATIONAL } from '../src/errors.js';
+import { buildSheet, writeSheet } from '../src/sheet.js';
+import { createTempProject, type TempProject } from './helpers/tmp.js';
+import { jsonHandler, startOrigin, type Origin } from './helpers/origin.js';
+
+describe('runCheck', () => {
+  let origin: Origin | undefined;
+  let project: TempProject | undefined;
+
+  afterEach(async () => {
+    if (origin) await origin.close();
+    if (project) project.cleanup();
+    origin = undefined;
+    project = undefined;
+  });
+
+  it('exits 0 when the live target still matches the baseline', async () => {
+    origin = await startOrigin(jsonHandler(200, { user: { name: 'ada' } }));
+    project = createTempProject();
+    const config = defaultConfig();
+    config.target = origin.url;
+
+    const sheet = buildSheet({
+      request: { method: 'GET', path: '/user', query: {}, headers: {}, body: null, bodyEncoding: 'none' },
+      response: { status: 200, headers: { 'content-type': 'application/json' }, body: { user: { name: 'ada' } }, bodyEncoding: 'json' },
+      targetOrigin: origin.url,
+      config,
+    });
+    writeSheet(project.paths.sheets, sheet);
+
+    const outcome = await runCheck(config, { root: project.root });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.summary).toEqual({ passed: 1, drifted: 0, errored: 0 });
+
+    const lastRun = JSON.parse(readFileSync(project.paths.lastRun, 'utf8'));
+    expect(lastRun.results).toHaveLength(1);
+    expect(lastRun.results[0].ok).toBe(true);
+  });
+
+  it('reports the exact changed JSONPath and exits with drift when the origin changes', async () => {
+    project = createTempProject();
+    const config = defaultConfig();
+
+    const baselineOrigin = await startOrigin(jsonHandler(200, { user: { name: 'ada' } }));
+    config.target = baselineOrigin.url;
+    const sheet = buildSheet({
+      request: { method: 'GET', path: '/user', query: {}, headers: {}, body: null, bodyEncoding: 'none' },
+      response: { status: 200, headers: { 'content-type': 'application/json' }, body: { user: { name: 'ada' } }, bodyEncoding: 'json' },
+      targetOrigin: baselineOrigin.url,
+      config,
+    });
+    writeSheet(project.paths.sheets, sheet);
+    await baselineOrigin.close();
+
+    origin = await startOrigin(jsonHandler(200, { user: { name: 'grace' } }));
+    config.target = origin.url;
+
+    let caught: unknown;
+    let outcome;
+    try {
+      outcome = await runCheck(config, { root: project.root });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeUndefined();
+    expect(outcome!.ok).toBe(false);
+    expect(outcome!.summary).toEqual({ passed: 0, drifted: 1, errored: 0 });
+    const finding = outcome!.lastRun.results[0]!.findings.find((f) => f.path === "$.user.name");
+    expect(finding).toBeDefined();
+    expect(finding!.expected).toBe('ada');
+    expect(finding!.actual).toBe('grace');
+
+    const lastRun = JSON.parse(readFileSync(project.paths.lastRun, 'utf8'));
+    const persistedFinding = lastRun.results[0].findings.find((f: { path: string }) => f.path === '$.user.name');
+    expect(persistedFinding).toBeDefined();
+  });
+
+  it('exits 2 (operational) when the target refuses every connection', async () => {
+    project = createTempProject();
+    const config = defaultConfig();
+    config.target = 'http://127.0.0.1:1';
+
+    const sheet = buildSheet({
+      request: { method: 'GET', path: '/user', query: {}, headers: {}, body: null, bodyEncoding: 'none' },
+      response: { status: 200, headers: {}, body: { ok: true }, bodyEncoding: 'json' },
+      targetOrigin: config.target,
+      config,
+    });
+    writeSheet(project.paths.sheets, sheet);
+
+    await expect(runCheck(config, { root: project.root })).rejects.toThrow(/failed/i);
+
+    const lastRun = JSON.parse(readFileSync(project.paths.lastRun, 'utf8'));
+    expect(lastRun.results[0].error).toBeTruthy();
+  });
+
+  it('restores a scrubbed authorization header from config.replay.headers at replay time', async () => {
+    process.env.TRACEPAPER_TEST_TOKEN = 'secret-123';
+    try {
+      origin = await startOrigin((req, res) => {
+        if (req.headers.authorization === 'Bearer secret-123') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ authorized: true }));
+          return;
+        }
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ authorized: false }));
+      });
+      project = createTempProject();
+      const config = defaultConfig();
+      config.target = origin.url;
+      config.replay.headers = { authorization: 'Bearer ${TRACEPAPER_TEST_TOKEN}' };
+      config.replay.headers = Object.fromEntries(
+        Object.entries(config.replay.headers).map(([k, v]) => [
+          k,
+          v.replace('${TRACEPAPER_TEST_TOKEN}', process.env.TRACEPAPER_TEST_TOKEN!),
+        ]),
+      );
+
+      const sheet = buildSheet({
+        request: {
+          method: 'GET',
+          path: '/secure',
+          query: {},
+          headers: { authorization: 'Bearer secret-123' },
+          body: null,
+          bodyEncoding: 'none',
+        },
+        response: { status: 200, headers: { 'content-type': 'application/json' }, body: { authorized: true }, bodyEncoding: 'json' },
+        targetOrigin: origin.url,
+        config,
+      });
+      expect(sheet.request.headers.authorization).toBe('<scrubbed>');
+      writeSheet(project.paths.sheets, sheet);
+
+      const outcome = await runCheck(config, { root: project.root });
+      expect(outcome.ok).toBe(true);
+    } finally {
+      delete process.env.TRACEPAPER_TEST_TOKEN;
+    }
+  });
+});
+
+describe('exit code mapping', () => {
+  it('matches the documented contract', () => {
+    expect(EXIT_OK).toBe(0);
+    expect(EXIT_DRIFT).toBe(1);
+    expect(EXIT_OPERATIONAL).toBe(2);
+  });
+});
