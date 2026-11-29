@@ -16,6 +16,7 @@ import { readAllSheets, readSheet } from './sheet.js';
 import type { SheetResponse, TracingSheet } from './sheet.js';
 import { replaySheet } from './replay.js';
 import { resolvePaths } from './paths.js';
+import { scrubBody, scrubHeaders, stripHopByHop } from './scrub.js';
 
 export interface SheetResult {
   id: string;
@@ -82,7 +83,12 @@ function selectSheets(config: TracepaperConfig, options: CheckOptions, root: str
 /** Replay + compare a single baseline sheet, converting a ReplayError into `error`. */
 export async function checkOne(sheet: TracingSheet, config: TracepaperConfig): Promise<SheetResult> {
   try {
-    const observed = await replaySheet(sheet, config);
+    const replayed = await replaySheet(sheet, config);
+    const observed: SheetResponse = {
+      ...replayed,
+      headers: scrubHeaders(stripHopByHop(replayed.headers), config),
+      body: scrubBody(replayed.body, config),
+    };
     const diff = compareSheet(sheet, observed, config);
     return toSheetResult({
       id: sheet.id,

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { acceptSheets } from '../src/accept.js';
 import { defaultConfig } from '../src/config.js';
 import { runCheck } from '../src/check.js';
 import { EXIT_OK, EXIT_DRIFT, EXIT_OPERATIONAL } from '../src/errors.js';
@@ -149,6 +150,45 @@ describe('runCheck', () => {
     } finally {
       delete process.env.TRACEPAPER_TEST_TOKEN;
     }
+  });
+  it('record -> check -> accept -> check converges for a response body token field', async () => {
+    project = createTempProject();
+    const config = defaultConfig();
+
+    const baselineOrigin = await startOrigin(
+      jsonHandler(200, { access_token: 'abc123', name: 'ada' }),
+    );
+    config.target = baselineOrigin.url;
+    const sheet = buildSheet({
+      request: { method: 'GET', path: '/user', query: {}, headers: {}, body: null, bodyEncoding: 'none' },
+      response: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { access_token: 'abc123', name: 'ada' },
+        bodyEncoding: 'json',
+      },
+      targetOrigin: baselineOrigin.url,
+      config,
+    });
+    expect(sheet.response.body).toEqual({ access_token: '<scrubbed>', name: 'ada' });
+    writeSheet(project.paths.sheets, sheet);
+    await baselineOrigin.close();
+
+    origin = await startOrigin(jsonHandler(200, { access_token: 'xyz789', name: 'grace' }));
+    config.target = origin.url;
+
+    const firstRun = await runCheck(config, { root: project.root });
+    expect(firstRun.ok).toBe(false);
+    expect(firstRun.summary).toEqual({ passed: 0, drifted: 1, errored: 0 });
+    const tokenFinding = firstRun.lastRun.results[0]!.findings.find((f) => f.path === '$.access_token');
+    expect(tokenFinding).toBeUndefined();
+
+    const acceptResult = await acceptSheets([], config, { lastRun: firstRun.lastRun, root: project.root });
+    expect(acceptResult.accepted).toHaveLength(1);
+
+    const secondRun = await runCheck(config, { root: project.root });
+    expect(secondRun.ok).toBe(true);
+    expect(secondRun.summary).toEqual({ passed: 1, drifted: 0, errored: 0 });
   });
 });
 
