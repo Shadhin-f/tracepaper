@@ -1,0 +1,27 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+*.tsbuildinfo
+
+# tracepaper local state (sheets are intentionally committed; derived artifacts are not)
+.tracepaper/last-run.json
+.tracepaper/report.html
+
+# logs & caches
+*.log
+npm-debug.log*
+.vitest/
+coverage/
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# env
+.env
+.env.*
+!.env.example

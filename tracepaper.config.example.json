@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "target": "http://localhost:3000",
+  "port": 7777,
+  "sheetsDir": ".tracepaper/sheets",
+  "headers": {
+    "compare": ["content-type", "location", "cache-control"]
+  },
+  "scrub": {
+    "headers": ["x-session-id"],
+    "bodyKeys": ["refreshToken"]
+  },
+  "normalize": {
+    "timestamps": true,
+    "uuids": true,
+    "hostPort": true
+  },
+  "ignore": ["$.data.generatedAt", "$..requestId"],
+  "replay": {
+    "headers": {
+      "authorization": "Bearer ${TRACEPAPER_TOKEN}"
+    },
+    "timeoutMs": 10000
+  },
+  "record": {
+    "skipPaths": ["/healthz", "*.css"]
+  }
+}
