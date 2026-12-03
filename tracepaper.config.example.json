@@ -17,9 +17,7 @@
   },
   "ignore": ["$.data.generatedAt", "$..requestId"],
   "replay": {
-    "headers": {
-      "authorization": "Bearer ${TRACEPAPER_TOKEN}"
-    },
+    "headers": {},
     "timeoutMs": 10000
   },
   "record": {

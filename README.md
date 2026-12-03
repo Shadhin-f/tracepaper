@@ -71,4 +71,23 @@ tests/                vitest suites; helpers spin real origin servers
 
 Copy `tracepaper.config.example.json` to `tracepaper.config.json` to override any default.
 
+To add authentication headers for protected apps, set `replay.headers` in your config:
+
+```json
+{
+  "replay": {
+    "headers": {
+      "authorization": "Bearer ${TRACEPAPER_TOKEN}"
+    }
+  }
+}
+```
+
+Values may reference environment variables using `${ENV_VAR}` syntax. Required variables must be exported before running tracepaper:
+
+```bash
+export TRACEPAPER_TOKEN="your-token-here"
+npx tracepaper check
+```
+
 Unimplemented module functions throw `… is not implemented yet (see task Tn)`, which the CLI maps to exit code 2.
