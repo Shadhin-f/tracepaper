@@ -19,7 +19,7 @@ npm test
 | `check` | Replays sheets against the live target and semantically diffs them | 0 clean / 1 drift / 2 operational |
 | `accept` | Ratchets intentional changes into the baseline after a diff preview | 0 / 2 when consent is missing |
 | `report` | Writes a single-file HTML drift + coverage report | 0 always |
-| `mcp` | stdio MCP server: `list_sheets`, `check_all`, `check_sheet`, `explain_diff`, `accept_changes` | — |
+| `mcp` | stdio MCP server: `list_sheets`, `check_all` (includes coverage), `check_sheet`, `explain_diff`, `accept_changes` | — |
 
 ## Layout
 

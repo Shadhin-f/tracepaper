@@ -24,6 +24,8 @@ import * as log from './log.js';
 import { DATE_KEY_PATTERN, UUID_PATTERN, isDateString } from './normalize.js';
 import { resolvePaths } from './paths.js';
 import { readAllSheets, readSheet } from './sheet.js';
+import { computeCoverage } from './report.js';
+import { readRoutes } from './record.js';
 
 export const MCP_SERVER_NAME = 'tracepaper';
 export const MCP_SERVER_VERSION = '0.1.0';
@@ -173,11 +175,18 @@ export const handlers: Record<ToolName, ToolHandler> = {
   check_all: async (args, config) => {
     const concurrency = typeof args.concurrency === 'number' ? args.concurrency : undefined;
     const grep = typeof args.grep === 'string' ? args.grep : undefined;
-    const outcome = await runCheck(config, { concurrency, grep, root: process.cwd() });
+    const root = process.cwd();
+    const outcome = await runCheck(config, { concurrency, grep, root });
+
+    const paths = resolvePaths(root, config.sheetsDir);
+    const routes = readRoutes(paths.routes);
+    const coverage = computeCoverage(outcome.lastRun, routes, config, root);
+
     return {
       ok: outcome.ok,
       summary: outcome.summary,
       sheets: outcome.lastRun.results.map(toPublicResult),
+      coverage,
     };
   },
 
