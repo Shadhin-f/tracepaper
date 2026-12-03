@@ -272,6 +272,47 @@ describe('runCheck', () => {
     expect(lastRun.results[0].ok).toBe(true);
     expect(lastRun.results[0].error).toBeUndefined();
   });
+
+  it('falls back to sheet.meta.targetOrigin when no target is configured and passes check', async () => {
+    origin = await startOrigin(jsonHandler(200, { status: 'ok' }));
+    project = createTempProject();
+    const recordConfig = defaultConfig();
+    recordConfig.target = origin.url;
+
+    const sheet = buildSheet({
+      request: { method: 'GET', path: '/status', query: {}, headers: {}, body: null, bodyEncoding: 'none' },
+      response: { status: 200, headers: { 'content-type': 'application/json' }, body: { status: 'ok' }, bodyEncoding: 'json' },
+      targetOrigin: origin.url,
+      config: recordConfig,
+    });
+    writeSheet(project.paths.sheets, sheet);
+
+    const checkConfig = defaultConfig();
+    checkConfig.target = '';
+
+    const outcome = await runCheck(checkConfig, { root: project.root });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.summary).toEqual({ passed: 1, drifted: 0, errored: 0 });
+
+    const lastRun = JSON.parse(readFileSync(project.paths.lastRun, 'utf8'));
+    expect(lastRun.results[0].ok).toBe(true);
+  });
+
+  it('errors when no target is available and falls back to sheet.meta.targetOrigin', async () => {
+    project = createTempProject();
+    const config = defaultConfig();
+    config.target = '';
+
+    const sheet = buildSheet({
+      request: { method: 'GET', path: '/user', query: {}, headers: {}, body: null, bodyEncoding: 'none' },
+      response: { status: 200, headers: {}, body: { ok: true }, bodyEncoding: 'json' },
+      targetOrigin: '',
+      config,
+    });
+    writeSheet(project.paths.sheets, sheet);
+
+    await expect(runCheck(config, { root: project.root })).rejects.toThrow(/no target configured/);
+  });
 });
 
 describe('exit code mapping', () => {

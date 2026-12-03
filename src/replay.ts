@@ -9,7 +9,7 @@
 import { request as undiciRequest } from 'undici';
 
 import type { TracepaperConfig } from './config.js';
-import { ReplayError } from './errors.js';
+import { ReplayError, TracepaperError } from './errors.js';
 import { HOP_BY_HOP_HEADERS, isScrubbedHeader } from './scrub.js';
 import { classifyBody } from './sheet.js';
 import type { SheetResponse, TracingSheet } from './sheet.js';
@@ -93,9 +93,21 @@ export async function replaySheet(
   config: TracepaperConfig,
   options?: ReplayOptions,
 ): Promise<SheetResponse> {
-  const target = options?.target ?? config.target;
+  let target = options?.target ?? config.target;
+  if (!target) {
+    target = sheet.meta.targetOrigin;
+  }
+  if (!target) {
+    throw new TracepaperError('no target configured: pass --target or set "target" in tracepaper.config.json');
+  }
+
   const timeoutMs = options?.timeoutMs ?? config.replay.timeoutMs;
-  const url = replayUrl(sheet, target);
+  let url: string;
+  try {
+    url = replayUrl(sheet, target);
+  } catch (err) {
+    throw new TracepaperError(`invalid target URL: ${(err as Error).message}`, { cause: err });
+  }
   const headers = buildReplayHeaders(sheet, config);
 
   const requestBody =

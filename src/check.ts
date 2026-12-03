@@ -51,6 +51,8 @@ export interface CheckOutcome {
 }
 
 export interface CheckOptions {
+  /** Override the configured target origin. */
+  target?: string;
   /** Restrict to a single sheet id. */
   sheet?: string;
   /** Restrict to sheets whose path contains this substring. */
@@ -81,9 +83,9 @@ function selectSheets(config: TracepaperConfig, options: CheckOptions, root: str
 }
 
 /** Replay + compare a single baseline sheet, converting a ReplayError into `error`. */
-export async function checkOne(sheet: TracingSheet, config: TracepaperConfig): Promise<SheetResult> {
+export async function checkOne(sheet: TracingSheet, config: TracepaperConfig, options?: CheckOptions): Promise<SheetResult> {
   try {
-    const replayed = await replaySheet(sheet, config);
+    const replayed = await replaySheet(sheet, config, { target: options?.target });
     const observed: SheetResponse = {
       ...replayed,
       headers: scrubHeaders(stripHopByHop(replayed.headers), config),
@@ -182,10 +184,11 @@ export async function runCheck(
   }
 
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
-  const results = await runPool(sheets, concurrency, (sheet) => checkOne(sheet, config));
+  const results = await runPool(sheets, concurrency, (sheet) => checkOne(sheet, config, options));
 
   const summary = summarize(results);
-  const lastRun: LastRun = { version: 1, startedAt, target: config.target, results };
+  const resolvedTarget = options.target ?? config.target;
+  const lastRun: LastRun = { version: 1, startedAt, target: resolvedTarget, results };
 
   if (!options.skipWrite) {
     const paths = resolvePaths(root, config.sheetsDir);

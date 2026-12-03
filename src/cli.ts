@@ -43,6 +43,7 @@ export function buildProgram(): Command {
   program
     .command('check')
     .description('replay sheets against the live target and fail on unintended drift')
+    .option('-t, --target <url>', 'origin to replay against, e.g. http://localhost:3000')
     .option('--sheet <id>', 'check a single sheet by id')
     .option('--grep <substring>', 'only sheets whose path contains this substring')
     .option('-c, --concurrency <n>', 'parallel replays', '4')

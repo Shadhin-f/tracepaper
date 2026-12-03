@@ -8,6 +8,7 @@ import { runCheck, readLastRun } from '../check.js';
 import { resolvePaths } from '../paths.js';
 
 export interface CheckCommandOptions {
+  target?: string;
   sheet?: string;
   grep?: string;
   concurrency?: string;
@@ -23,6 +24,7 @@ export async function runCheckCommand(options: CheckCommandOptions): Promise<num
 
   try {
     const outcome = await runCheck(config, {
+      target: options.target,
       sheet: options.sheet,
       grep: options.grep,
       concurrency,
