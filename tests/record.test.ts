@@ -162,4 +162,40 @@ describe('startRecorder', () => {
       project.cleanup();
     }
   });
+
+  it('records target host, not proxy host', async () => {
+    origin = await startOrigin((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ host: req.headers.host }));
+    });
+
+    const project = createTempProject();
+    const config = defaultConfig();
+
+    recorder = await startRecorder({
+      target: origin.url,
+      port: 0,
+      sheetsDir: project.paths.sheets,
+      config,
+      routesFile: project.paths.routes,
+    });
+
+    try {
+      const proxyUrl = `http://127.0.0.1:${recorder.port}`;
+      const res = await fetch(`${proxyUrl}/whoami`);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.host).toBe(origin.url.split('://')[1]);
+
+      const sheetFiles = readdirSync(project.paths.sheets);
+      expect(sheetFiles).toHaveLength(1);
+
+      const sheetContent = JSON.parse(
+        readFileSync(path.join(project.paths.sheets, sheetFiles[0]!), 'utf8'),
+      );
+      expect(sheetContent.response.body.host).toBe(origin.url.split('://')[1]);
+    } finally {
+      project.cleanup();
+    }
+  });
 });

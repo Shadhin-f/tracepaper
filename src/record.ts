@@ -179,6 +179,7 @@ function stripForForward(headers: IncomingHttpHeaders): Record<string, string> {
     const lower = name.toLowerCase();
     if (HOP_BY_HOP_HEADERS.includes(lower)) continue;
     if (lower === 'accept-encoding') continue;
+    if (lower === 'host') continue;
     if (value === undefined) continue;
     out[lower] = Array.isArray(value) ? value.join(', ') : value;
   }
@@ -249,6 +250,7 @@ export function startRecorder(options: RecordOptions): Promise<RecorderHandle> {
       for (const [name, value] of Object.entries(stripForForward(req.headers))) {
         headerLines.push(`${name}: ${value}`);
       }
+      headerLines.push(`host: ${targetUrl.host}`);
       headerLines.push('', '');
       originSocket.write(headerLines.join('\r\n'));
       if (head.length > 0) originSocket.write(head);
