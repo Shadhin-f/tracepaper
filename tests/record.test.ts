@@ -2,12 +2,12 @@
  * `tracepaper record` reverse proxy + route capture. [T2]
  */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { defaultConfig } from '../src/config.js';
+import { defaultConfig, loadConfig } from '../src/config.js';
 import { matchGlob, routeTemplate, startRecorder, type RecorderHandle } from '../src/record.js';
 import { createTempProject } from './helpers/tmp.js';
 import { startOrigin, type Origin } from './helpers/origin.js';
@@ -119,6 +119,45 @@ describe('startRecorder', () => {
           { method: 'GET', template: '/style.css' },
         ]),
       );
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  it('respects config file: scrubs headers and uses custom sheetsDir', async () => {
+    origin = await startOrigin((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json', 'x-session-id': 'SUPERSECRETSESSION' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+
+    const project = createTempProject();
+    project.writeConfig({
+      version: 1,
+      scrub: { headers: ['x-session-id'], bodyKeys: [] },
+      sheetsDir: 'custom-sheets',
+    });
+
+    const config = loadConfig(project.root);
+    const customSheetsPath = path.join(project.root, 'custom-sheets');
+
+    recorder = await startRecorder({
+      target: origin.url,
+      port: 0,
+      sheetsDir: customSheetsPath,
+      config,
+      routesFile: project.paths.routes,
+    });
+
+    try {
+      const proxyUrl = `http://127.0.0.1:${recorder.port}`;
+      const res = await fetch(`${proxyUrl}/test`);
+      expect(res.status).toBe(200);
+
+      const sheetFiles = readdirSync(customSheetsPath);
+      expect(sheetFiles.length).toBe(1);
+
+      const sheetContent = JSON.parse(readFileSync(path.join(customSheetsPath, sheetFiles[0]!), 'utf8'));
+      expect(sheetContent.response.headers['x-session-id']).toBe('<scrubbed>');
     } finally {
       project.cleanup();
     }

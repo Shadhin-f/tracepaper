@@ -2,7 +2,7 @@
  * `tracepaper record` — flag parsing + proxy lifecycle. [T2]
  */
 
-import { defaultConfig } from '../config.js';
+import { loadConfig } from '../config.js';
 import * as log from '../log.js';
 import { resolvePaths } from '../paths.js';
 import { startRecorder } from '../record.js';
@@ -16,11 +16,14 @@ export interface RecordCommandOptions {
 
 /** Start the proxy, log one line per captured sheet, summarize on SIGINT. */
 export function runRecordCommand(options: RecordCommandOptions): Promise<number> {
-  const config = defaultConfig();
-  config.target = options.target;
+  const config = loadConfig(process.cwd(), {
+    target: options.target,
+    ...(options.port ? { port: Number(options.port) } : {}),
+  });
 
-  const port = options.port ? Number(options.port) : config.port;
-  const paths = resolvePaths(process.cwd(), options.sheets);
+  const port = config.port;
+  const sheetsDir = options.sheets ?? config.sheetsDir;
+  const paths = resolvePaths(process.cwd(), sheetsDir);
   const skip = options.skip ? options.skip.split(',').map((s) => s.trim()).filter(Boolean) : [];
 
   return new Promise((resolve, reject) => {
