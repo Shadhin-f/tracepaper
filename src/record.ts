@@ -26,7 +26,7 @@ import type { TracepaperConfig } from './config.js';
 import { DEFAULT_SKIP_PATHS } from './config.js';
 import { ensureDir } from './paths.js';
 import { HOP_BY_HOP_HEADERS } from './scrub.js';
-import { buildSheet, classifyBody, writeSheet } from './sheet.js';
+import { buildSheet, classifyBody, readSheet, writeSheet } from './sheet.js';
 import * as log from './log.js';
 
 /** One observed route template, the source of coverage/blind-spot reporting. */
@@ -55,10 +55,13 @@ export interface RecordOptions {
   config: TracepaperConfig;
   /** Where routes.json lives. Defaults to `<sheetsDir>/../routes.json`. */
   routesFile?: string;
+  /** Allow overwriting existing sheets. Defaults to false. */
+  overwrite?: boolean;
 }
 
 export interface RecordSummary {
   sheets: number;
+  skipped: number;
   routes: number;
 }
 
@@ -216,6 +219,7 @@ export function startRecorder(options: RecordOptions): Promise<RecorderHandle> {
 
   let routesFile = readRoutes(routesPath);
   let sheetsCount = 0;
+  let skippedCount = 0;
   let writeChain: Promise<void> = Promise.resolve();
 
   function persistRoutes(): Promise<void> {
@@ -374,11 +378,17 @@ export function startRecorder(options: RecordOptions): Promise<RecorderHandle> {
       config: options.config,
     });
 
-    writeSheet(options.sheetsDir, sheet);
-    sheetsCount += 1;
-    log.info(`recorded ${method} ${pathname} -> sheet ${sheet.id}`);
-
-    recordRouteHit(method, pathname, sheet.id);
+    const existingSheet = readSheet(options.sheetsDir, sheet.id);
+    if (existingSheet && !options.overwrite) {
+      skippedCount += 1;
+      log.warn(`sheet ${sheet.id} already frozen, skipping`);
+      recordRouteHit(method, pathname, sheet.id);
+    } else {
+      writeSheet(options.sheetsDir, sheet);
+      sheetsCount += 1;
+      log.info(`recorded ${method} ${pathname} -> sheet ${sheet.id}`);
+      recordRouteHit(method, pathname, sheet.id);
+    }
   }
 
   return new Promise((resolve, reject) => {
@@ -390,7 +400,7 @@ export function startRecorder(options: RecordOptions): Promise<RecorderHandle> {
         server,
         port: actualPort,
         summary(): RecordSummary {
-          return { sheets: sheetsCount, routes: routesFile.routes.length };
+          return { sheets: sheetsCount, skipped: skippedCount, routes: routesFile.routes.length };
         },
         close(): Promise<RecordSummary> {
           return new Promise((resolveClose, rejectClose) => {
@@ -400,7 +410,7 @@ export function startRecorder(options: RecordOptions): Promise<RecorderHandle> {
                 return;
               }
               persistRoutes()
-                .then(() => resolveClose({ sheets: sheetsCount, routes: routesFile.routes.length }))
+                .then(() => resolveClose({ sheets: sheetsCount, skipped: skippedCount, routes: routesFile.routes.length }))
                 .catch(rejectClose);
             });
           });

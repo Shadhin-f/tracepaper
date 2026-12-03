@@ -12,6 +12,7 @@ export interface RecordCommandOptions {
   port?: string;
   sheets?: string;
   skip?: string;
+  overwrite?: boolean;
 }
 
 /** Start the proxy, log one line per captured sheet, summarize on SIGINT. */
@@ -34,6 +35,7 @@ export function runRecordCommand(options: RecordCommandOptions): Promise<number>
       skip,
       config,
       routesFile: paths.routes,
+      overwrite: options.overwrite,
     })
       .then((handle) => {
         log.info(`tracepaper: recording ${options.target} -> http://localhost:${handle.port}`);
@@ -43,7 +45,8 @@ export function runRecordCommand(options: RecordCommandOptions): Promise<number>
           handle
             .close()
             .then((summary) => {
-              log.info(`tracepaper: ${summary.sheets} sheets, ${summary.routes} routes`);
+              const skippedMsg = summary.skipped > 0 ? `, ${summary.skipped} skipped` : '';
+              log.info(`tracepaper: ${summary.sheets} sheets${skippedMsg}, ${summary.routes} routes`);
               resolve(0);
             })
             .catch(reject);

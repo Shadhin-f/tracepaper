@@ -38,6 +38,7 @@ export function buildProgram(): Command {
     .option('-p, --port <n>', 'port to listen on', String(DEFAULT_PORT))
     .option('-s, --sheets <dir>', 'sheet directory (default .tracepaper/sheets)')
     .option('--skip <globs>', 'comma-separated path globs to proxy but not freeze')
+    .option('--overwrite', 'allow overwriting existing sheets')
     .action((options) => dispatch(() => runRecordCommand(options)));
 
   program
