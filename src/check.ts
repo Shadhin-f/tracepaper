@@ -189,7 +189,7 @@ export async function runCheck(
 
   if (!options.skipWrite) {
     const paths = resolvePaths(root, config.sheetsDir);
-    writeLastRun(paths.lastRun, lastRun);
+    writeLastRun(paths.lastRun, lastRun, config);
   }
 
   const allErrored = summary.errored === results.length;
@@ -210,7 +210,28 @@ export function readLastRun(file: string): LastRun | undefined {
   }
 }
 
-export function writeLastRun(file: string, lastRun: LastRun): void {
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(lastRun, null, 2)}\n`, 'utf8');
+export function writeLastRun(file: string, lastRun: LastRun, config?: TracepaperConfig): void {
+  const stateDir = path.dirname(file);
+  mkdirSync(stateDir, { recursive: true });
+
+  writeFileSync(path.join(stateDir, '.gitignore'), 'last-run.json\nreport.html\n', 'utf8');
+
+  let toWrite = lastRun;
+  if (config) {
+    toWrite = {
+      ...lastRun,
+      results: lastRun.results.map((result) => ({
+        ...result,
+        observed: result.observed
+          ? {
+              ...result.observed,
+              headers: scrubHeaders(stripHopByHop(result.observed.headers), config),
+              body: scrubBody(result.observed.body, config),
+            }
+          : undefined,
+      })),
+    };
+  }
+
+  writeFileSync(file, `${JSON.stringify(toWrite, null, 2)}\n`, 'utf8');
 }

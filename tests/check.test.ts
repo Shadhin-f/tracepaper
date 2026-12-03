@@ -190,6 +190,44 @@ describe('runCheck', () => {
     expect(secondRun.ok).toBe(true);
     expect(secondRun.summary).toEqual({ passed: 1, drifted: 0, errored: 0 });
   });
+
+  it('scrubs credentials in last-run.json and creates .tracepaper/.gitignore', async () => {
+    origin = await startOrigin((req, res) => {
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'set-cookie': 'secret-session=abc123',
+      });
+      res.end(JSON.stringify({ password: 'secret-pass', name: 'ada' }));
+    });
+    project = createTempProject();
+    const config = defaultConfig();
+    config.target = origin.url;
+
+    const sheet = buildSheet({
+      request: { method: 'GET', path: '/user', query: {}, headers: {}, body: null, bodyEncoding: 'none' },
+      response: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { password: '<scrubbed>', name: 'ada' },
+        bodyEncoding: 'json',
+      },
+      targetOrigin: origin.url,
+      config,
+    });
+    writeSheet(project.paths.sheets, sheet);
+
+    await runCheck(config, { root: project.root });
+
+    const lastRun = JSON.parse(readFileSync(project.paths.lastRun, 'utf8'));
+    const observed = lastRun.results[0].observed;
+
+    expect(observed.body.password).toBe('<scrubbed>');
+    expect(observed.headers['set-cookie']).toBe('<scrubbed>');
+
+    const gitignoreContent = readFileSync(`${project.paths.state}/.gitignore`, 'utf8');
+    expect(gitignoreContent).toContain('last-run.json');
+    expect(gitignoreContent).toContain('report.html');
+  });
 });
 
 describe('exit code mapping', () => {
