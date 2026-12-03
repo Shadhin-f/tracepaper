@@ -40,6 +40,8 @@ export const MAX_BODY_PREVIEW_CHARS = 200;
 
 export interface CompareOptions {
   maxFindings?: number;
+  /** Resolved target origin for the actual side; falls back to the baseline's own recorded origin. */
+  targetOrigin?: string;
 }
 
 /** Compare a baseline sheet against a freshly observed response. */
@@ -54,14 +56,17 @@ export function compareSheet(
   findings.push(...compareStatus(baseline.response.status, actual.status));
   findings.push(...compareHeaders(baseline.response.headers, actual.headers, config));
 
+  const baselineOrigin = baseline.meta.targetOrigin || config.target;
+  const actualOrigin = options?.targetOrigin ?? config.target ?? baseline.meta.targetOrigin;
+
   const expectedBody =
     baseline.response.bodyEncoding === 'base64'
       ? baseline.response.body
-      : normalizeForCompare(baseline.response.body, config);
+      : normalizeForCompare(baseline.response.body, config, { targetOrigin: baselineOrigin, side: 'baseline' });
   const actualBody =
     actual.bodyEncoding === 'base64'
       ? actual.body
-      : normalizeForCompare(actual.body, config);
+      : normalizeForCompare(actual.body, config, { targetOrigin: actualOrigin, side: 'actual' });
 
   if (baseline.response.bodyEncoding === 'json' && actual.bodyEncoding === 'json') {
     findings.push(...compareBodies(expectedBody, actualBody));

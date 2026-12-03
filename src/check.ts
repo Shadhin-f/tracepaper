@@ -91,7 +91,8 @@ export async function checkOne(sheet: TracingSheet, config: TracepaperConfig, op
       headers: scrubHeaders(stripHopByHop(replayed.headers), config),
       body: scrubBody(replayed.body, config),
     };
-    const diff = compareSheet(sheet, observed, config);
+    const resolvedTarget = options?.target ?? config.target ?? sheet.meta.targetOrigin;
+    const diff = compareSheet(sheet, observed, config, { targetOrigin: resolvedTarget });
     return toSheetResult({
       id: sheet.id,
       method: sheet.request.method,

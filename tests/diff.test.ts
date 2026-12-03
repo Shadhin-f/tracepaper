@@ -156,4 +156,14 @@ describe('compareSheet', () => {
     expect(result.ok).toBe(true);
     expect(result.findings).toHaveLength(0);
   });
+
+  it('collapses baseline and actual origins when the app moved ports', () => {
+    const baseline = makeSheet({ body: { self: 'http://localhost:4311/api/items' } });
+    baseline.meta.targetOrigin = 'http://localhost:4311';
+    const actual = makeResponse({ body: { self: 'http://localhost:4313/api/items' } });
+
+    const result = compareSheet(baseline, actual, defaultConfig(), { targetOrigin: 'http://localhost:4313' });
+    expect(result.ok).toBe(true);
+    expect(result.findings).toHaveLength(0);
+  });
 });
