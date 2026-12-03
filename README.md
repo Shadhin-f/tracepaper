@@ -23,6 +23,39 @@ npm run dev check
 npm test
 ```
 
+## Quickstart
+
+Freeze your app's behavior in four steps:
+
+1. **Record** real behavior by clicking around your running app:
+```bash
+npx tracepaper record --target http://localhost:3000 --port 7777
+# Point your browser to http://localhost:7777 and use the app normally
+# tracepaper proxies each request/response pair into .tracepaper/sheets/, secrets scrubbed
+```
+
+2. **Check** for drift when you refactor:
+```bash
+npx tracepaper check
+# Replays all sheets against the live server and diffs semantically
+# 0 = clean, 1 = drift detected, 2 = operational error
+```
+
+3. **Accept** intentional changes into the baseline:
+```bash
+# After reviewing a drift preview, bless the changes:
+npx tracepaper accept
+# Ratchets the new behavior as the baseline
+```
+
+4. **Enable agents** to self-verify refactors over MCP:
+```bash
+# Start the MCP server (stdio-based) for use in Claude or similar agents
+npx tracepaper mcp
+# Agents can call list_sheets, check_all, check_sheet, explain_diff, accept_changes
+# check_all includes coverage reporting — agents see which routes have zero traffic
+```
+
 ## Commands
 
 | Command | What it does | Exit |
@@ -31,7 +64,7 @@ npm test
 | `check` | Replays sheets against the live target and semantically diffs them | 0 clean / 1 drift / 2 operational |
 | `accept` | Ratchets intentional changes into the baseline after a diff preview | 0 / 2 when consent is missing |
 | `report` | Writes a single-file HTML drift + coverage report | 0 always |
-| `mcp` | stdio MCP server: `list_sheets`, `check_all` (includes coverage), `check_sheet`, `explain_diff`, `accept_changes` | — |
+| `mcp` | stdio MCP server: `list_sheets`, `check_all` (includes coverage), `check_sheet`, `explain_diff`, `accept_changes` | 0 always |
 
 ## Layout
 
@@ -90,4 +123,3 @@ export TRACEPAPER_TOKEN="your-token-here"
 npx tracepaper check
 ```
 
-Unimplemented module functions throw `… is not implemented yet (see task Tn)`, which the CLI maps to exit code 2.

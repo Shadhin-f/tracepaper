@@ -419,7 +419,3 @@ export function startRecorder(options: RecordOptions): Promise<RecorderHandle> {
     });
   });
 }
-
-export function notImplemented(name: string): Error {
-  return new Error(`record.${name}() is not implemented yet (see task T2)`);
-}
