@@ -58,4 +58,11 @@ describe('normalizeForCompare', () => {
     normalizeForCompare(input, config);
     expect(input).toEqual({ meta: { requestId: 'r-1', keep: 'ok' } });
   });
+
+  it('normalizes timestamps within plain text strings', () => {
+    const config = defaultConfig();
+    const html = '<html><body>Generated at 2024-01-15T08:12:31.123Z</body></html>';
+    const result = normalizeForCompare(html, config);
+    expect(result).toBe('<html><body>Generated at <ts></body></html>');
+  });
 });

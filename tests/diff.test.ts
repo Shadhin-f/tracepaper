@@ -138,4 +138,22 @@ describe('compareSheet', () => {
     expect(result.truncated).toBe(true);
     expect(result.ok).toBe(false);
   });
+
+  it('normalizes timestamps in text/html bodies', () => {
+    const htmlWithTimestamp = '<html><body>Generated at 2024-01-15T08:12:31.123Z</body></html>';
+    const baseline = makeSheet({
+      bodyEncoding: 'text',
+      headers: { 'content-type': 'text/html' },
+      body: htmlWithTimestamp,
+    });
+    const actual = makeResponse({
+      bodyEncoding: 'text',
+      headers: { 'content-type': 'text/html' },
+      body: '<html><body>Generated at 2024-01-15T08:12:45.456Z</body></html>',
+    });
+
+    const result = compareSheet(baseline, actual, defaultConfig());
+    expect(result.ok).toBe(true);
+    expect(result.findings).toHaveLength(0);
+  });
 });

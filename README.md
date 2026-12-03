@@ -55,6 +55,7 @@ tests/                vitest suites; helpers spin real origin servers
 - **Scrubbing is one-way.** Credentials never reach a sheet; `config.replay.headers` with `${ENV_VAR}` puts them back at check time.
 - **Ignored JSONPaths are deleted from both sides**, never replaced with a sentinel — otherwise present-vs-absent yields a phantom diff.
 - **Findings are capped and truncated**: they land straight in an agent's context window.
+- **Text bodies (and JSON bodies) are normalized** for timestamps, UUIDs, and host:port to avoid false drifts. **Base64 bodies are compared byte-for-byte** without normalization.
 
 Copy `tracepaper.config.example.json` to `tracepaper.config.json` to override any default.
 

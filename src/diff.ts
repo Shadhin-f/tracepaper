@@ -55,13 +55,13 @@ export function compareSheet(
   findings.push(...compareHeaders(baseline.response.headers, actual.headers, config));
 
   const expectedBody =
-    baseline.response.bodyEncoding === 'json'
-      ? normalizeForCompare(baseline.response.body, config)
-      : baseline.response.body;
+    baseline.response.bodyEncoding === 'base64'
+      ? baseline.response.body
+      : normalizeForCompare(baseline.response.body, config);
   const actualBody =
-    actual.bodyEncoding === 'json'
-      ? normalizeForCompare(actual.body, config)
-      : actual.body;
+    actual.bodyEncoding === 'base64'
+      ? actual.body
+      : normalizeForCompare(actual.body, config);
 
   if (baseline.response.bodyEncoding === 'json' && actual.bodyEncoding === 'json') {
     findings.push(...compareBodies(expectedBody, actualBody));

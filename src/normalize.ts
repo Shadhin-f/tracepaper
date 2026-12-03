@@ -21,6 +21,9 @@ export const DATE_KEY_PATTERN = /(at|_time|timestamp|date)$/i;
 export const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/** UUID v1-v5 without anchors for matching within text. */
+const UUID_IN_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi;
+
 /** RFC-1123, e.g. `Tue, 15 Nov 1994 08:12:31 GMT`. */
 const RFC_1123_PATTERN =
   /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
@@ -28,6 +31,13 @@ const RFC_1123_PATTERN =
 /** ISO-8601 instant, e.g. `2024-01-15T08:12:31.123Z` or with a numeric offset. */
 const ISO_8601_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})$/;
+
+/** RFC-1123 without anchors for matching within text. */
+const RFC_1123_IN_TEXT =
+  /(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT/g;
+
+/** ISO-8601 without anchors for matching within text. */
+const ISO_8601_IN_TEXT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})/g;
 
 export interface NormalizeContext {
   /** Target origin, used by the host/port normalizer. */
@@ -72,6 +82,19 @@ export function normalizeOrigin(text: string, targetOrigin: string): string {
   return text.replace(withScheme, ORIGIN_PLACEHOLDER).replace(bare, ORIGIN_PLACEHOLDER);
 }
 
+/** Replace ISO-8601 and RFC-1123 timestamp occurrences inside a string. */
+function normalizeTimestampsInText(text: string): string {
+  let result = text;
+  result = result.replace(ISO_8601_IN_TEXT, TS_PLACEHOLDER);
+  result = result.replace(RFC_1123_IN_TEXT, TS_PLACEHOLDER);
+  return result;
+}
+
+/** Replace UUID v1-v5 occurrences inside a string. */
+function normalizeUuidsInText(text: string): string {
+  return text.replace(UUID_IN_TEXT, UUID_PLACEHOLDER);
+}
+
 function normalizeValue(
   value: unknown,
   key: string | number | undefined,
@@ -91,16 +114,23 @@ function normalizeValue(
   }
 
   if (typeof value === 'string') {
-    if (config.normalize.uuids && UUID_PATTERN.test(value)) {
+    let result = value;
+    if (config.normalize.uuids && UUID_PATTERN.test(result)) {
       return UUID_PLACEHOLDER;
     }
-    if (config.normalize.timestamps && isDateString(value)) {
+    if (config.normalize.timestamps && isDateString(result)) {
       return TS_PLACEHOLDER;
     }
-    if (config.normalize.hostPort && targetOrigin) {
-      return normalizeOrigin(value, targetOrigin);
+    if (config.normalize.timestamps) {
+      result = normalizeTimestampsInText(result);
     }
-    return value;
+    if (config.normalize.uuids) {
+      result = normalizeUuidsInText(result);
+    }
+    if (config.normalize.hostPort && targetOrigin) {
+      result = normalizeOrigin(result, targetOrigin);
+    }
+    return result;
   }
 
   if (typeof value === 'number') {
