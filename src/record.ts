@@ -49,6 +49,7 @@ export interface RoutesFile {
 export interface RecordOptions {
   target: string;
   port: number;
+  host?: string;
   sheetsDir: string;
   /** Extra skip globs, merged with `config.record.skipPaths`. */
   skip?: string[];
@@ -393,7 +394,7 @@ export function startRecorder(options: RecordOptions): Promise<RecorderHandle> {
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(options.port, () => {
+    server.listen(options.port, options.host ?? '127.0.0.1', () => {
       server.off('error', reject);
       const actualPort = (server.address() as AddressInfo).port;
       resolve({

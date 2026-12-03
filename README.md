@@ -32,6 +32,7 @@ Freeze your app's behavior in four steps:
 npx tracepaper record --target http://localhost:3000 --port 7777
 # Point your browser to http://localhost:7777 and use the app normally
 # tracepaper proxies each request/response pair into .tracepaper/sheets/, secrets scrubbed
+# By default the proxy listens on 127.0.0.1 (loopback); use --host 0.0.0.0 to expose it over the network (container deployments)
 ```
 
 2. **Check** for drift when you refactor:
@@ -60,7 +61,7 @@ npx tracepaper mcp
 
 | Command | What it does | Exit |
 | --- | --- | --- |
-| `record --target <url>` | Reverse-proxies the app and freezes each request/response pair into a sheet, secrets scrubbed | 0 |
+| `record --target <url> [--host <host>]` | Reverse-proxies the app and freezes each request/response pair into a sheet, secrets scrubbed; listens on 127.0.0.1 by default | 0 |
 | `check` | Replays sheets against the live target and semantically diffs them | 0 clean / 1 drift / 2 operational |
 | `accept` | Ratchets intentional changes into the baseline after a diff preview | 0 / 2 when consent is missing |
 | `report` | Writes a single-file HTML drift + coverage report | 0 always |

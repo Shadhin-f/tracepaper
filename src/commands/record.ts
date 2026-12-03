@@ -10,6 +10,7 @@ import { startRecorder } from '../record.js';
 export interface RecordCommandOptions {
   target: string;
   port?: string;
+  host?: string;
   sheets?: string;
   skip?: string;
   overwrite?: boolean;
@@ -31,6 +32,7 @@ export function runRecordCommand(options: RecordCommandOptions): Promise<number>
     startRecorder({
       target: options.target,
       port,
+      host: options.host,
       sheetsDir: paths.sheets,
       skip,
       config,

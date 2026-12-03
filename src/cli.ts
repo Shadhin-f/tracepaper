@@ -36,6 +36,7 @@ export function buildProgram(): Command {
     .description('reverse-proxy a running app and freeze every request/response pair into a sheet')
     .requiredOption('-t, --target <url>', 'origin to proxy to, e.g. http://localhost:3000')
     .option('-p, --port <n>', 'port to listen on', String(DEFAULT_PORT))
+    .option('--host <hostname>', 'host to listen on (default 127.0.0.1)')
     .option('-s, --sheets <dir>', 'sheet directory (default .tracepaper/sheets)')
     .option('--skip <globs>', 'comma-separated path globs to proxy but not freeze')
     .option('--overwrite', 'allow overwriting existing sheets')
