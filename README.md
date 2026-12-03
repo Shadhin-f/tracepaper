@@ -4,10 +4,22 @@
 
 Local-first Node 20 + TypeScript CLI. No database, no native deps, no cloud: all state lives in `.tracepaper/`.
 
+## Installation
+
 ```bash
+npm install tracepaper
+npx tracepaper record --target http://localhost:3000 --port 7777
+npx tracepaper check
+```
+
+For development:
+
+```bash
+git clone https://github.com/anthropics/tracepaper.git
+cd tracepaper
 npm install
-npx tsx src/cli.ts record --target http://localhost:3000 --port 7777
-npx tsx src/cli.ts check
+npm run dev record --target http://localhost:3000 --port 7777
+npm run dev check
 npm test
 ```
 
