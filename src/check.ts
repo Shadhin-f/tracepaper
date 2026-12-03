@@ -184,7 +184,8 @@ export async function runCheck(
     throw new TracepaperError('no sheets matched the given filters');
   }
 
-  const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
+  const c = options.concurrency ?? DEFAULT_CONCURRENCY;
+  const concurrency = Number.isFinite(c) ? Math.max(1, Math.trunc(c)) : DEFAULT_CONCURRENCY;
   const results = await runPool(sheets, concurrency, (sheet) => checkOne(sheet, config, options));
 
   const summary = summarize(results);

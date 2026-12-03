@@ -9,7 +9,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { acceptSheets } from '../src/accept.js';
 import { defaultConfig } from '../src/config.js';
 import { runCheck } from '../src/check.js';
-import { EXIT_OK, EXIT_DRIFT, EXIT_OPERATIONAL } from '../src/errors.js';
+import { runCheckCommand } from '../src/commands/check.js';
+import { EXIT_OK, EXIT_DRIFT, EXIT_OPERATIONAL, TracepaperError } from '../src/errors.js';
 import { buildSheet, writeSheet } from '../src/sheet.js';
 import { createTempProject, type TempProject } from './helpers/tmp.js';
 import { jsonHandler, startOrigin, type Origin } from './helpers/origin.js';
@@ -313,6 +314,25 @@ describe('runCheck', () => {
 
     await expect(runCheck(config, { root: project.root })).rejects.toThrow(/no target configured/);
   });
+
+  it('handles non-numeric concurrency by using default', async () => {
+    origin = await startOrigin(jsonHandler(200, { ok: true }));
+    project = createTempProject();
+    const config = defaultConfig();
+    config.target = origin.url;
+
+    const sheet = buildSheet({
+      request: { method: 'GET', path: '/status', query: {}, headers: {}, body: null, bodyEncoding: 'none' },
+      response: { status: 200, headers: { 'content-type': 'application/json' }, body: { ok: true }, bodyEncoding: 'json' },
+      targetOrigin: origin.url,
+      config,
+    });
+    writeSheet(project.paths.sheets, sheet);
+
+    const outcome = await runCheck(config, { root: project.root, concurrency: NaN });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.summary).toEqual({ passed: 1, drifted: 0, errored: 0 });
+  });
 });
 
 describe('exit code mapping', () => {
@@ -320,5 +340,52 @@ describe('exit code mapping', () => {
     expect(EXIT_OK).toBe(0);
     expect(EXIT_DRIFT).toBe(1);
     expect(EXIT_OPERATIONAL).toBe(2);
+  });
+});
+
+describe('check command validation', () => {
+  let project: TempProject | undefined;
+
+  afterEach(() => {
+    if (project) project.cleanup();
+    project = undefined;
+  });
+
+  it('rejects non-numeric concurrency with a helpful error', async () => {
+    project = createTempProject();
+    const config = defaultConfig();
+    const sheet = buildSheet({
+      request: { method: 'GET', path: '/test', query: {}, headers: {}, body: null, bodyEncoding: 'none' },
+      response: { status: 200, headers: {}, body: { ok: true }, bodyEncoding: 'json' },
+      targetOrigin: 'http://localhost:3000',
+      config,
+    });
+    writeSheet(project.paths.sheets, sheet);
+
+    await expect(
+      runCheckCommand({
+        target: 'http://localhost:3000',
+        concurrency: 'abc',
+      }),
+    ).rejects.toThrow(/--concurrency must be a positive integer/);
+  });
+
+  it('rejects negative concurrency with a helpful error', async () => {
+    project = createTempProject();
+    const config = defaultConfig();
+    const sheet = buildSheet({
+      request: { method: 'GET', path: '/test', query: {}, headers: {}, body: null, bodyEncoding: 'none' },
+      response: { status: 200, headers: {}, body: { ok: true }, bodyEncoding: 'json' },
+      targetOrigin: 'http://localhost:3000',
+      config,
+    });
+    writeSheet(project.paths.sheets, sheet);
+
+    await expect(
+      runCheckCommand({
+        target: 'http://localhost:3000',
+        concurrency: '-5',
+      }),
+    ).rejects.toThrow(/--concurrency must be a positive integer/);
   });
 });

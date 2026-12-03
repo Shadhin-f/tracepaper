@@ -20,7 +20,15 @@ export interface CheckCommandOptions {
 export async function runCheckCommand(options: CheckCommandOptions): Promise<number> {
   const config = loadConfig();
   const paths = resolvePaths(process.cwd(), config.sheetsDir);
-  const concurrency = options.serial ? 1 : Number(options.concurrency ?? '4');
+
+  let concurrency = 4;
+  if (!options.serial) {
+    const n = Number.parseInt(options.concurrency ?? '4', 10);
+    if (!Number.isFinite(n) || n < 1) {
+      throw new TracepaperError('--concurrency must be a positive integer');
+    }
+    concurrency = n;
+  }
 
   try {
     const outcome = await runCheck(config, {
