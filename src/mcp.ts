@@ -79,7 +79,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'accept_changes',
     description:
-      'Ratchet observed behavior into the baseline. Calling this tool is itself the consent.',
+      'Ratchet observed behavior into the baseline. Pass `ids` for specific sheets or `all: true` to accept everything that drifted. Calling this tool is itself the consent.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -246,11 +246,15 @@ export const handlers: Record<ToolName, ToolHandler> = {
   },
 
   accept_changes: async (args, config) => {
-    const ids = args.all === true
-      ? []
-      : Array.isArray(args.ids)
-        ? args.ids.filter((id): id is string => typeof id === 'string')
-        : [];
+    if (args.all === true) {
+      return acceptSheets([], config, { root: process.cwd() });
+    }
+    const ids = Array.isArray(args.ids)
+      ? args.ids.filter((id): id is string => typeof id === 'string')
+      : [];
+    if (ids.length === 0) {
+      throw new TracepaperError('pass `ids` with specific sheet ids or `all: true` to accept all drifts');
+    }
     return acceptSheets(ids, config, { root: process.cwd() });
   },
 };

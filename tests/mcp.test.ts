@@ -182,4 +182,74 @@ describe('tracepaper mcp', () => {
     expect(acceptResult.accepted).toHaveLength(1);
     expect(acceptResult.accepted[0].id).toBe(sheet.id);
   }, 20_000);
+
+  it('accept_changes requires explicit intent: empty args or ids throws, all: true succeeds', async () => {
+    project = createTempProject();
+    const config = defaultConfig();
+
+    origin = await startOrigin(jsonHandler(200, { user: { name: 'alice' } }));
+    config.target = origin.url;
+
+    const sheet = buildSheet({
+      request: { method: 'GET', path: '/user', query: {}, headers: {}, body: null, bodyEncoding: 'none' },
+      response: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { user: { name: 'alice' } },
+        bodyEncoding: 'json',
+      },
+      targetOrigin: origin.url,
+      config,
+    });
+    writeSheet(project.paths.sheets, sheet);
+    project.writeConfig({ version: 1, target: origin.url });
+
+    // Flip the live target so check_all observes drift.
+    await origin.close();
+    origin = await startOrigin(jsonHandler(200, { user: { name: 'bob' } }));
+    project.writeConfig({ version: 1, target: origin.url });
+
+    session = startSession(project.root);
+
+    const init = await session.request('initialize', {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'test', version: '0.0.0' },
+    }, 1);
+    expect(init.result.serverInfo.name).toBe('tracepaper');
+
+    // Run check_all to populate last-run
+    await session.request('tools/call', { name: 'check_all', arguments: {} }, 2);
+
+    // accept_changes with no arguments should throw
+    const emptyCall = await session.request(
+      'tools/call',
+      { name: 'accept_changes', arguments: {} },
+      3,
+    );
+    expect(emptyCall.result.isError).toBe(true);
+    const emptyError = JSON.parse(emptyCall.result.content[0].text);
+    expect(emptyError.error).toContain('pass `ids` with specific sheet ids or `all: true`');
+
+    // accept_changes with empty ids array should throw
+    const emptyIdsCall = await session.request(
+      'tools/call',
+      { name: 'accept_changes', arguments: { ids: [] } },
+      4,
+    );
+    expect(emptyIdsCall.result.isError).toBe(true);
+    const emptyIdsError = JSON.parse(emptyIdsCall.result.content[0].text);
+    expect(emptyIdsError.error).toContain('pass `ids` with specific sheet ids or `all: true`');
+
+    // accept_changes with all: true should succeed
+    const allCall = await session.request(
+      'tools/call',
+      { name: 'accept_changes', arguments: { all: true } },
+      5,
+    );
+    expect(allCall.result.isError).toBeFalsy();
+    const allResult = JSON.parse(allCall.result.content[0].text);
+    expect(allResult.accepted).toHaveLength(1);
+    expect(allResult.accepted[0].id).toBe(sheet.id);
+  }, 20_000);
 });
