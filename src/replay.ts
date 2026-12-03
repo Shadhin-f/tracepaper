@@ -52,6 +52,8 @@ export function buildReplayHeaders(
     if (HOP_BY_HOP_HEADERS.includes(lower)) continue;
     if (lower === 'accept-encoding') continue;
     if (lower === 'host') continue;
+    if (lower === 'content-length') continue;
+    if (lower === 'content-encoding') continue;
     if (value === '<scrubbed>' || isScrubbedHeader(lower, config)) continue;
     headers[lower] = value;
   }

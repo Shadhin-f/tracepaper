@@ -228,6 +228,50 @@ describe('runCheck', () => {
     expect(gitignoreContent).toContain('last-run.json');
     expect(gitignoreContent).toContain('report.html');
   });
+
+  it('replays a pretty-printed JSON POST with scrubbed credentials without content-length mismatch', async () => {
+    origin = await startOrigin((req, res) => {
+      if (req.method === 'POST') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ created: true }));
+        return;
+      }
+      res.writeHead(405, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'method not allowed' }));
+    });
+    project = createTempProject();
+    const config = defaultConfig();
+    config.target = origin.url;
+
+    const requestBody = { name: 'ada', password: 'secret-123' };
+    const sheet = buildSheet({
+      request: {
+        method: 'POST',
+        path: '/user',
+        query: {},
+        headers: { 'content-type': 'application/json' },
+        body: { name: 'ada', password: '<scrubbed>' },
+        bodyEncoding: 'json',
+      },
+      response: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { created: true },
+        bodyEncoding: 'json',
+      },
+      targetOrigin: origin.url,
+      config,
+    });
+    writeSheet(project.paths.sheets, sheet);
+
+    const outcome = await runCheck(config, { root: project.root });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.summary).toEqual({ passed: 1, drifted: 0, errored: 0 });
+
+    const lastRun = JSON.parse(readFileSync(project.paths.lastRun, 'utf8'));
+    expect(lastRun.results[0].ok).toBe(true);
+    expect(lastRun.results[0].error).toBeUndefined();
+  });
 });
 
 describe('exit code mapping', () => {
